@@ -9,6 +9,42 @@ from environment import WallE, PygameInit
 #     Implement your code here     #
 # -------------------------------- #
 class MySolver(WallE):
+    def get_policy_for_trash(self, reward_map, enemy_poses, building_poses, goal_pos, ordered_trashes, target_pos,
+                             gamma=0.9):
+        grid_size = self._WallE__grid_size
+        probability_dict = self._WallE__probability_dict
+        trash_reward_map = np.copy(reward_map)
+        for pos in ordered_trashes[1:]:
+            if (pos != target_pos):
+                trash_reward_map[pos] = -1
+        transition_table = self._WallE__calculate_transition_model(grid_size, probability_dict, trash_reward_map)
+
+        # Perform value iteration
+        v = self.value_iteration(trash_reward_map, enemy_poses, building_poses, goal_pos, transition_table, target_pos,
+                                 gamma=gamma, theta=1, is_goal=False)
+        transition_table = self._WallE__calculate_transition_model(grid_size, probability_dict, v)
+
+        # Extract the optimal policy based on value function
+        policy = {}
+        for r in range(self.__grid_size):
+            for c in range(self.__grid_size):
+                state = (r, c)
+                q_values = []
+
+                for action in range(4):  # Up, Down, Left, Right
+                    q = 0
+                    for case in range(3):  # Intended move, neighbor1, neighbor2
+                        prob, next_state, reward = transition_table[state][action][case]
+                        next_row, next_col = next_state
+                        q += prob * (reward + gamma * v[next_row][next_col])
+                    q_values.append(q)
+
+                # Store the action that maximizes the Q-value for the state
+                best_action = np.argmax(q_values)
+                policy[state] = best_action
+
+        return policy
+
     def actions_model(self, reward_map):
         """
         Implement your MDP solver (e.g., Value Iteration) here.
