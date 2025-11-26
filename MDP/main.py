@@ -1,3 +1,4 @@
+import heapq
 import numpy as np
 import pygame
 import random
@@ -38,8 +39,8 @@ class MySolver(WallE):
 
         # Extract the optimal policy based on value function
         policy = {}
-        for r in range(self.__grid_size):
-            for c in range(self.__grid_size):
+        for r in range(grid_size):
+            for c in range(grid_size):
                 state = (r, c)
                 q_values = []
 
@@ -85,8 +86,8 @@ class MySolver(WallE):
 
         # Extract the optimal policy based on value function
         policy = {}
-        for r in range(self.__grid_size):
-            for c in range(self.__grid_size):
+        for r in range(grid_size):
+            for c in range(grid_size):
                 state = (r, c)
                 q_values = []
 
@@ -95,7 +96,7 @@ class MySolver(WallE):
                     for case in range(3):  # Intended move, neighbor1, neighbor2
                         prob, next_state, reward = transition_table[state][action][case]
                         next_row, next_col = next_state
-                        q += prob * (reward + gamma * v[next_row][next_col])
+                        q += prob * (-1 + gamma * v[next_row][next_col])
                     q_values.append(q)
 
                 # Store the action that maximizes the Q-value for the state
@@ -133,7 +134,7 @@ class MySolver(WallE):
                         for case in range(3):
                             prob, next_state, reward = transition_table[state][action][case]
                             next_row, next_col = next_state
-                            q += prob * (reward + gamma * reward_map[next_row][next_col])
+                            q += prob * (-1 + gamma * reward_map[next_row][next_col])
                         q_values.append(q)
 
                     # Update the value for this state (use the maximum Q-value)
@@ -155,6 +156,72 @@ class MySolver(WallE):
 
         return reward_map
 
+    def build_mst(self, trashes, distances):
+        """
+        Build a Minimum Spanning Tree (MST) using Prim's algorithm.
+        This returns the MST edges that connect the trashes in the most efficient way.
+        """
+        mst = []
+        visited = set()
+        min_heap = [(0, trashes[0], None)]  # (cost, current_trash, previous_trash)
+
+        while min_heap:
+            cost, trash, prev_trash = heapq.heappop(min_heap)
+
+            if trash in visited:
+                continue
+
+            visited.add(trash)
+
+            # If this trash was connected to a previous one, add the edge to the MST
+            if prev_trash is not None:
+                mst.append((prev_trash, trash, cost))
+
+            # Explore all adjacent trashes
+            for neighbor in trashes:
+                if neighbor not in visited:
+                    heapq.heappush(min_heap, (distances.get((trash, neighbor), float('inf')), neighbor, trash))
+
+        return mst
+
+    def manhattan_distance(self, p1, p2):
+        return abs(p1[0] - p2[0]) + abs(p1[1] - p2[1])
+
+    def get_ordered_trashes(self, trash_poses):
+        """
+        Order the trashes by the MST, starting from the robot's position (0,0).
+        Ignore the goal position, just consider trashes' positions.
+        """
+
+        trashes_to_order = [(0, 0)]  # Start with the robot's position
+        trashes_to_order.extend(trash_poses)  # Add all trash positions
+
+        distances = {}  # Store the distances between each pair of trashes
+
+        # Calculate the Manhattan distances between trashes
+        for i in range(len(trashes_to_order)):
+            for j in range(i + 1, len(trashes_to_order)):
+                trash1, trash2 = trashes_to_order[i], trashes_to_order[j]
+                distance = self.manhattan_distance(trash1, trash2)
+                distances[(trash1, trash2)] = distance
+                distances[(trash2, trash1)] = distance
+
+        mst = self.build_mst(trashes_to_order, distances)
+
+        # Extract the order of trashes from the MST traversal
+        ordered_trashes = [trashes_to_order[0]]  # Start with the robot's position (0,0)
+        visited = {trashes_to_order[0]}  # Track visited trashes
+
+        # Traverse the MST and order trashes
+        for prev_trash, trash, _ in mst:
+            if trash not in visited:
+                ordered_trashes.append(trash)
+                visited.add(trash)
+
+        print("Ordered Trashes (via MST, starting from robot):")
+        print(ordered_trashes)
+
+        return ordered_trashes
 
 # -------------------------------- #
 #     Implement your code here     #
@@ -171,23 +238,23 @@ def build_reward_map(env):
     goal_pos = ()
     grid_size = env._WallE__grid_size
     reward_map = [[-1 for _ in range(grid_size)] for _ in range(grid_size)]
-    for r in range(env._WallE__grid_size):
-        for c in range(env._WallE__grid_size):
+    for r in range(grid_size):
+        for c in range(grid_size):
             tile, val = env.grid[r][c]
             if tile == 'F':
-                reward_map[r][c] = env.GOAL_REWARD
+                reward_map[r][c] = 400
                 goal_pos = (r, c)
             if tile == 'E':
-                reward_map[r][c] = env.ENEMY_REWARD
+                reward_map[r][c] = -400
                 enemy_poses.append((r, c))
             if tile == 'S':
-                reward_map[r][c] = env.GOOD_TRASH_REWARD
+                reward_map[r][c] = 250 + val
                 trash_poses.append((r, c))
             if tile == 'B':
-                reward_map[r][c] = env.DEFAULT_REWARD - 1
+                reward_map[r][c] = -1 - 1
                 building_poses.append((r, c))
             else:
-                reward_map[r][c] = env.DEFAULT_REWARD
+                reward_map[r][c] = -1
     return reward_map, enemy_poses, trash_poses, building_poses, goal_pos
 
 # -------------------------------- #
@@ -224,7 +291,9 @@ if __name__ == "__main__":
 
     print("Building goal_table...")
     reward_map, enemy_poses, trash_poses, building_poses, goal_pos = build_reward_map(env)
-    goal_table = env.actions_model(reward_map)
+    ordered_trashes = env.get_ordered_trashes(trash_poses)
+    policies = env.build_all_vtables(reward_map, enemy_poses, trash_poses, building_poses, goal_pos, ordered_trashes)
+    ordered_trashes = ordered_trashes[1:] + [goal_pos]
     print("Finished building goal_table.")
 
     # ---------------------------#
@@ -237,6 +306,7 @@ if __name__ == "__main__":
         running = True
         current = 0
         moves = 0
+        index = 0
         state = env.reset()
 
         while running:
@@ -250,7 +320,7 @@ if __name__ == "__main__":
             # --- Policy Selection ---
             # This is a simple implementation that ALWAYS uses the goal_table.
             # You MUST modify this section to implement the full logic
-            action_table = goal_table
+            action_table = policies[ordered_trashes[index]]
             # ------------------------
 
             moves += 1
@@ -268,6 +338,9 @@ if __name__ == "__main__":
                 print(f"agent_value at end: {env.agent_value}")
                 sum_of_all += current
                 break
+
+            if (next_state == ordered_trashes[index]) and index < 7:
+                index += 1
 
             pygame.display.flip()
             clock.tick(FPS)

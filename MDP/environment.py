@@ -376,7 +376,7 @@ class WallE:
     # ---------------------------#
     #     YOUR CODE GOES HERE    #
     # ---------------------------#
-    def actions_model(self, reward_map):
+    def actions_model(self, reward_map, ordered_trashes, goal_pos, enemy_poses, gamma=0.9):
         actions_taken = np.full((self.__grid_size, self.__grid_size), -1, dtype=np.int8)
         for x in range(self.__grid_size):
             for y in range(self.__grid_size):
