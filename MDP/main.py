@@ -30,6 +30,57 @@ class MySolver(WallE):
                 actions_taken[x, y] = random.choice([0, 1, 2, 3])
         return actions_taken
 
+    def value_iteration(self, reward_map, enemy_poses, building_poses, goal_pos, transition_table, target_pos,
+                        gamma=0.9, theta=1, is_goal=False):
+        """Perform value iteration for a specific target (goal or trash) and reward map."""
+
+        grid_size = self._WallE__grid_size
+        delta = float('inf')
+        i = 0
+        max_it = 1000
+
+        errors = []
+        while (delta > theta) and (i < max_it):
+            delta = 0
+            error = 0
+            for r in range(grid_size):
+                for c in range(grid_size):
+                    state = (r, c)
+
+                    # Skip terminal or obstacle states
+                    if (r, c) in (enemy_poses + [target_pos] + [goal_pos] + building_poses):
+                        continue
+
+                    q_values = []
+
+                    for action in range(4):
+                        q = 0
+                        # Iterate over transition outcomes: intended move and neighbors
+                        for case in range(3):
+                            prob, next_state, reward = transition_table[state][action][case]
+                            next_row, next_col = next_state
+                            q += prob * (reward + gamma * reward_map[next_row][next_col])
+                        q_values.append(q)
+
+                    # Update the value for this state (use the maximum Q-value)
+                    max_q = max(q_values)
+                    delta = max(delta, abs(max_q - reward_map[r][c]))
+                    error += abs(max_q - reward_map[r][c])
+
+                    reward_map[r][c] = max_q
+
+            errors.append(error)
+            i += 1
+
+        # if is_goal == False:
+        #     self.visualize_values(reward_map, f"Value Iteration for Trash {target_pos} position")
+        #     self.plot_abs_err_value_iter(errors, f"sum of absolute errors of trash pos {target_pos}")
+        # else:
+        #     self.visualize_values(reward_map, f"Value Iteration for goal")
+        #     self.plot_abs_err_value_iter(errors, f"sum of absolute errors of goal")
+
+        return reward_map
+
 
 # -------------------------------- #
 #     Implement your code here     #
@@ -40,16 +91,30 @@ def build_reward_map(env):
        Build and return the goal-oriented reward_map (used to create goal_table).
        A very simple and basic implementation
     """
+    enemy_poses = []
+    trash_poses = []
+    building_poses = []
+    goal_pos = ()
     grid_size = env._WallE__grid_size
     reward_map = [[-1 for _ in range(grid_size)] for _ in range(grid_size)]
     for r in range(env._WallE__grid_size):
         for c in range(env._WallE__grid_size):
             tile, val = env.grid[r][c]
             if tile == 'F':
-                reward_map[r][c] = +1000
+                reward_map[r][c] = env.GOAL_REWARD
+                goal_pos = (r, c)
+            if tile == 'E':
+                reward_map[r][c] = env.ENEMY_REWARD
+                enemy_poses.append((r, c))
+            if tile == 'S':
+                reward_map[r][c] = env.GOOD_TRASH_REWARD
+                trash_poses.append((r, c))
+            if tile == 'B':
+                reward_map[r][c] = env.DEFAULT_REWARD - 1
+                building_poses.append((r, c))
             else:
-                reward_map[r][c] = -1
-    return reward_map
+                reward_map[r][c] = env.DEFAULT_REWARD
+    return reward_map, enemy_poses, trash_poses, building_poses, goal_pos
 
 # -------------------------------- #
 #     Implement your code here     #
@@ -64,7 +129,6 @@ def build_reward_map(env):
 
 
 if __name__ == "__main__":
-
     FPS = 3
     env = MySolver()
     state = env.reset()
@@ -85,7 +149,7 @@ if __name__ == "__main__":
     # v_tables_map = ...
 
     print("Building goal_table...")
-    reward_map = build_reward_map(env)
+    reward_map, enemy_poses, trash_poses, building_poses, goal_pos = build_reward_map(env)
     goal_table = env.actions_model(reward_map)
     print("Finished building goal_table.")
 
