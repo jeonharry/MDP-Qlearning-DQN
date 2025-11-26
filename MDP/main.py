@@ -17,7 +17,7 @@ class MySolver(WallE):
                                                target_pos, gamma=0.9)
             policies[target_pos] = policy
 
-        policies[goal_pos] = self.actions_model(reward_map)
+        policies[goal_pos] = self.actions_model(reward_map, ordered_trashes, goal_pos, enemy_poses, gamma=0.9)
 
         return policies
 
@@ -57,7 +57,7 @@ class MySolver(WallE):
 
         return policy
 
-    def actions_model(self, reward_map):
+    def actions_model(self, reward_map, ordered_trashes, goal_pos, enemy_poses, gamma=0.9):
         """
         Implement your MDP solver (e.g., Value Iteration) here.
         This function receives a reward_map and must return an 8x8 policy table.
@@ -67,16 +67,42 @@ class MySolver(WallE):
               - self._WallE__probability_dict
               - self._WallE__calculate_transition_model(...)
         """
-
-        # Placeholder (remove this):
         grid_size = self._WallE__grid_size
-        actions_taken = np.full((grid_size, grid_size), -1, dtype=np.int8)
-        for x in range(grid_size):
-            for y in range(grid_size):
-                if self.grid[x][y][0] == 'B':
-                    continue
-                actions_taken[x, y] = random.choice([0, 1, 2, 3])
-        return actions_taken
+        probability_dict = self._WallE__probability_dict
+        goal_reward_map = np.copy(reward_map)
+
+        for enemy in enemy_poses:
+            goal_reward_map[enemy] = -400
+
+        goal_reward_map[goal_pos] = 400
+
+        transition_table = self._WallE__calculate_transition_model(grid_size, probability_dict, goal_reward_map)
+
+        # Perform value iteration for this isolated environment
+        v = self.value_iteration(goal_reward_map, enemy_poses, building_poses, goal_pos, transition_table, goal_pos,
+                                 gamma=gamma, theta=1, is_goal=True)
+        transition_table = self._WallE__calculate_transition_model(grid_size, probability_dict, v)
+
+        # Extract the optimal policy based on value function
+        policy = {}
+        for r in range(self.__grid_size):
+            for c in range(self.__grid_size):
+                state = (r, c)
+                q_values = []
+
+                for action in range(4):  # Up, Down, Left, Right
+                    q = 0
+                    for case in range(3):  # Intended move, neighbor1, neighbor2
+                        prob, next_state, reward = transition_table[state][action][case]
+                        next_row, next_col = next_state
+                        q += prob * (reward + gamma * v[next_row][next_col])
+                    q_values.append(q)
+
+                # Store the action that maximizes the Q-value for the state
+                best_action = np.argmax(q_values)
+                policy[state] = best_action
+
+        return policy
 
     def value_iteration(self, reward_map, enemy_poses, building_poses, goal_pos, transition_table, target_pos,
                         gamma=0.9, theta=1, is_goal=False):
