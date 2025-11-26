@@ -9,6 +9,18 @@ from environment import WallE, PygameInit
 #     Implement your code here     #
 # -------------------------------- #
 class MySolver(WallE):
+    def build_all_vtables(self, reward_map, enemy_poses, trash_poses, building_poses, goal_pos, ordered_trashes):
+        """Extract the policy for each trash and store it in the policies dictionary."""
+        policies = {}
+        for target_pos in ordered_trashes[1:]:
+            policy = self.get_policy_for_trash(reward_map, enemy_poses, building_poses, goal_pos, ordered_trashes,
+                                               target_pos, gamma=0.9)
+            policies[target_pos] = policy
+
+        policies[goal_pos] = self.actions_model(reward_map)
+
+        return policies
+
     def get_policy_for_trash(self, reward_map, enemy_poses, building_poses, goal_pos, ordered_trashes, target_pos,
                              gamma=0.9):
         grid_size = self._WallE__grid_size
