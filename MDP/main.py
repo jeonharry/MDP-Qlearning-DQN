@@ -3,6 +3,8 @@ import numpy as np
 import pygame
 import random
 import copy
+import seaborn as sns
+from matplotlib import pyplot as plt
 from environment import WallE, PygameInit
 
 
@@ -10,6 +12,23 @@ from environment import WallE, PygameInit
 #     Implement your code here     #
 # -------------------------------- #
 class MySolver(WallE):
+    def plot_abs_err_value_iter(self, value_change_history, title):
+        plt.plot(value_change_history)
+        plt.xlabel('Iteration')
+        plt.ylabel('values Change')
+        plt.title(title)
+        plt.show()
+
+    def visualize_values(self, value_map, title):
+        plt.figure(figsize=(8, 6))
+
+        sns.heatmap(value_map, annot=True, fmt=".2f", cmap="coolwarm", cbar=True, square=True,
+                    linewidths=0.5, linecolor='black', xticklabels=False, yticklabels=False)
+        plt.title(title)
+        plt.xlabel("Columns (States)")
+        plt.ylabel("Rows (States)")
+        plt.show()
+
     def build_all_vtables(self, reward_map, enemy_poses, trash_poses, building_poses, goal_pos, ordered_trashes):
         """Extract the policy for each trash and store it in the policies dictionary."""
         policies = {}
@@ -72,10 +91,14 @@ class MySolver(WallE):
         probability_dict = self._WallE__probability_dict
         goal_reward_map = np.copy(reward_map)
 
-        for enemy in enemy_poses:
-            goal_reward_map[enemy] = -400
+        for pos in ordered_trashes[1:]:
+            if self.manhattan_distance(pos, goal_pos) > 7:
+                goal_reward_map[pos] = -1
 
-        goal_reward_map[goal_pos] = 400
+        for enemy in enemy_poses:
+            goal_reward_map[enemy] = -1000
+
+        goal_reward_map[goal_pos] = 1000
 
         transition_table = self._WallE__calculate_transition_model(grid_size, probability_dict, goal_reward_map)
 
@@ -96,7 +119,7 @@ class MySolver(WallE):
                     for case in range(3):  # Intended move, neighbor1, neighbor2
                         prob, next_state, reward = transition_table[state][action][case]
                         next_row, next_col = next_state
-                        q += prob * (-1 + gamma * v[next_row][next_col])
+                        q += prob * (reward + gamma * v[next_row][next_col])
                     q_values.append(q)
 
                 # Store the action that maximizes the Q-value for the state
@@ -134,7 +157,9 @@ class MySolver(WallE):
                         for case in range(3):
                             prob, next_state, reward = transition_table[state][action][case]
                             next_row, next_col = next_state
-                            q += prob * (-1 + gamma * reward_map[next_row][next_col])
+                            if next_state == state:
+                                reward = -9999
+                            q += prob * (reward + gamma * reward_map[next_row][next_col])
                         q_values.append(q)
 
                     # Update the value for this state (use the maximum Q-value)
@@ -147,12 +172,12 @@ class MySolver(WallE):
             errors.append(error)
             i += 1
 
-        # if is_goal == False:
-        #     self.visualize_values(reward_map, f"Value Iteration for Trash {target_pos} position")
-        #     self.plot_abs_err_value_iter(errors, f"sum of absolute errors of trash pos {target_pos}")
-        # else:
-        #     self.visualize_values(reward_map, f"Value Iteration for goal")
-        #     self.plot_abs_err_value_iter(errors, f"sum of absolute errors of goal")
+        if is_goal == False:
+            self.visualize_values(reward_map, f"Value Iteration for Trash {target_pos} position")
+            self.plot_abs_err_value_iter(errors, f"sum of absolute errors of trash pos {target_pos}")
+        else:
+            self.visualize_values(reward_map, f"Value Iteration for goal")
+            self.plot_abs_err_value_iter(errors, f"sum of absolute errors of goal")
 
         return reward_map
 
@@ -232,6 +257,7 @@ def build_reward_map(env):
        Build and return the goal-oriented reward_map (used to create goal_table).
        A very simple and basic implementation
     """
+    plt.close('all')
     enemy_poses = []
     trash_poses = []
     building_poses = []
@@ -251,7 +277,7 @@ def build_reward_map(env):
                 reward_map[r][c] = 250 + val
                 trash_poses.append((r, c))
             if tile == 'B':
-                reward_map[r][c] = -1 - 1
+                reward_map[r][c] = -9999
                 building_poses.append((r, c))
             else:
                 reward_map[r][c] = -1
@@ -338,6 +364,9 @@ if __name__ == "__main__":
                 print(f"agent_value at end: {env.agent_value}")
                 sum_of_all += current
                 break
+
+            if env.manhattan_distance(ordered_trashes[index], goal_pos) < 5:
+                index = 7
 
             if (next_state == ordered_trashes[index]) and index < 7:
                 index += 1
