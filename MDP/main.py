@@ -1,6 +1,8 @@
 import numpy as np
 import pygame
 from environment import WallE, PygameInit, GOOD_TRASH_REWARD, DEFAULT_REWARD
+from matplotlib import pyplot as plt
+import seaborn as sns
 
 class MySolver(WallE):
     def __init__(self, gamma=.9, epsilon=0.01, max_iterations=1000):
@@ -56,15 +58,35 @@ class MySolver(WallE):
             if max_change < self.epsilon:
                 break
 
-        return policy
+        return policy, convergence_history, V
+
+def plot_abs_err_value_iter(value_change_history, title):
+    plt.plot(value_change_history)
+    plt.xlabel('Iteration')
+    plt.ylabel('values Change')
+    plt.title(title)
+    plt.show()
+
+def visualize_values(value_map, title):
+    plt.figure(figsize=(8, 6))
+
+    sns.heatmap(value_map, annot=True, fmt=".2f", cmap="coolwarm", cbar=True, square=True,
+                linewidths=0.5, linecolor='black', xticklabels=False, yticklabels=False)
+    plt.title(title)
+    plt.xlabel("Columns (States)")
+    plt.ylabel("Rows (States)")
+    plt.show()
 
 def build_all_vtables(env, trash_positions):
 
     v_tables = {}
 
     reward_map = build_reward_map_for_goal(env)
-    goal_table = env.actions_model(reward_map)
+    goal_table, losses, V = env.actions_model(reward_map)
     v_tables['goal'] = goal_table
+
+    visualize_values(V, f"Value Iteration for goal")
+    plot_abs_err_value_iter(losses, f"sum of absolute errors of goal")
 
     trash_list = []
     for pos in trash_positions:
@@ -100,7 +122,7 @@ def build_all_vtables(env, trash_positions):
     for i, (trash_pos, trash_val) in enumerate(trash_list):
         key = f"trash_{i}"
         reward_map = build_reward_map_for_trash(env, trash_pos)
-        policy = env.actions_model(reward_map)
+        policy, losses, V = env.actions_model(reward_map)
         v_tables[key] = policy
 
     v_tables['trash_list'] = trash_list
