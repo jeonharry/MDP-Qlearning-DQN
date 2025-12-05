@@ -32,7 +32,11 @@ class MySolver(WallE):
                 for col in range(grid_size):
                     state = (row, col)
 
-                    if self.grid[row][col][0] == 'B' or self.grid[row][col][0] == 'F':
+                    if self.grid[row][col][0] == 'B':
+                        continue
+
+                    if self.grid[row][col][0] == 'F':
+                        V_new[row, col] = reward_map[row][col]
                         continue
 
                     q_values = []
