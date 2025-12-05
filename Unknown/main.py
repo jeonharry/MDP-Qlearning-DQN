@@ -4,9 +4,9 @@ import os
 
 from matplotlib import pyplot as plt
 
-from environment import WallE_RL, PygameInit, ACTIONS, THRESHOLDS
+from environment import WallE_RL, PygameInit, ACTIONS, THRESHOLDS, MAX_ACTIONS
 
-def get_state_index(state, agent_power, trash_state):
+def get_state_index(state, agent_power, trash_state, step_count):
     x, y = state
     position_index = x * 8 + y  # محیط 8x8 است
 
@@ -23,7 +23,9 @@ def get_state_index(state, agent_power, trash_state):
         if exists:
             trash_mask |= (1 << i)
 
-    state_index = ((trash_mask * 8 * 8) + position_index) * len(THRESHOLDS) + thresholds_idx
+    remaining_steps_bin = int((MAX_ACTIONS - step_count) / (MAX_ACTIONS / 3))
+
+    state_index = (((trash_mask * 8 * 8) + position_index) * len(THRESHOLDS) + thresholds_idx) * 3 + remaining_steps_bin
     return state_index
 
 if __name__ == "__main__":
@@ -38,22 +40,22 @@ if __name__ == "__main__":
     NUM_TEST_EPISODES = 5
 
     # Q-learning parameters
-    alpha_start = 0.12
-    alpha_end = 0.12
+    alpha_start = 0.1
+    alpha_end = 0.1
     alpha_decay = 1
     # گاما میتواند 0.97 صدم باشد برای کاهش تعداد گام و دیدن پاداش زودتر و آینده نگری کمتر و تعداد گام کمتر
-    gamma = 0.985
+    gamma = 0.97
     epsilon_start = 1.0
-    epsilon_end = 0.03
-    epsilon_decay = 0.9994
-    num_training_episodes = 50000 #بخاطر بزرگ بودن جدول و تصادفی بودن اکشن ها برای یادگیری بهتر میتونه بیشتر هم باشه مثلا 70000
+    epsilon_end = 0.05
+    epsilon_decay = 0.9996
+    num_training_episodes = 90000 #بخاطر بزرگ بودن جدول و تصادفی بودن اکشن ها برای یادگیری بهتر میتونه بیشتر هم باشه مثلا 100000
     theta = 1e-3
 
     # Initialize Q-table
-    num_states = 20480  # 8*8 * 5 * 64 = 20480 حالت
+    num_states = 61440  # 8*8 * 3 * 5 * 64 = 61440 حالت
     num_actions = 4
     # Q = np.zeros((num_states, num_actions))
-    Q = np.random.uniform(low=0, high=1, size=(num_states, num_actions))
+    Q = np.random.uniform(low= -0.1, high= 0.1, size=(num_states, num_actions))
 
     # برای نمودار همگرایی
     prev_Q = Q.copy()
@@ -69,7 +71,7 @@ if __name__ == "__main__":
         state, agent_power = env.reset()
         # در ابتدا همه زباله‌ها موجود هستند
         trash_state = env._WallE_RL__get_trash_state()
-        state_index = get_state_index(state, agent_power, trash_state)
+        state_index = get_state_index(state, agent_power, trash_state, step_count)
 
         total_reward = 0
         done = False
@@ -81,8 +83,10 @@ if __name__ == "__main__":
             else:
                 action = np.argmax(Q[state_index, :])
 
+            step_count += 1
+
             next_state, reward, next_trash_state, done, next_agent_power = env.step(action)
-            next_state_index = get_state_index(next_state, next_agent_power, next_trash_state)
+            next_state_index = get_state_index(next_state, next_agent_power, next_trash_state, step_count)
 
             total_reward += reward
 
@@ -93,7 +97,6 @@ if __name__ == "__main__":
 
             state_index = next_state_index
             trash_state = next_trash_state
-            step_count += 1
 
         # محاسبه همگرایی
         if episode > 0 and (episode + 1) % 100 == 0:
@@ -137,12 +140,13 @@ if __name__ == "__main__":
 
     # Main game loop (for 5 test episodes)
     for episode in range(NUM_TEST_EPISODES):
+        step_count = 0
 
         # ------------------------------------------------------------------
         # This section resets the environment for the start of each new episode
         state, agent_power = env.reset()
         trash_state = env._WallE_RL__get_trash_state()
-        state_index = get_state_index(state, agent_power, trash_state)
+        state_index = get_state_index(state, agent_power, trash_state, step_count)
         # ------------------------------------------------------------------
 
         running = True
@@ -183,10 +187,11 @@ if __name__ == "__main__":
             # The env.step() function returns the information needed for learning.
             # In this random template, we only need 3 of the 5 returned values.
             #
+            step_count += 1
             next_state, reward, next_trash_state, done, next_agent_power = env.step(action)
 
             # Update the current state and total reward
-            state_index = get_state_index(next_state, next_agent_power, next_trash_state)
+            state_index = get_state_index(next_state, next_agent_power, next_trash_state, step_count)
             state = next_state
             total_reward += reward
 
