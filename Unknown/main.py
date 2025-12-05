@@ -48,7 +48,7 @@ if __name__ == "__main__":
     epsilon_start = 1.0
     epsilon_end = 0.05
     epsilon_decay = 0.9996
-    num_training_episodes = 90000 #بخاطر بزرگ بودن جدول و تصادفی بودن اکشن ها برای یادگیری بهتر میتونه بیشتر هم باشه مثلا 100000
+    num_training_episodes = 100000 #بخاطر بزرگ بودن جدول و تصادفی بودن اکشن ها برای یادگیری بهتر میتونه بیشتر هم باشه مثلا 120000
     theta = 1e-3
 
     # Initialize Q-table
