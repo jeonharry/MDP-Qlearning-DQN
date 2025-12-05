@@ -1,36 +1,37 @@
 import numpy as np
 import pygame
+import os
 import torch
 import torch.nn as nn
 import torch.optim as optim
-from collections import deque
 import random
+from collections import deque
+import matplotlib.pyplot as plt
 from environment import WallE_RL, PygameInit, ACTIONS
 
 
 # ============================================================================
 # DQN Neural Network
 # ============================================================================
-class DQN(nn.Module):
-    def __init__(self, state_size, action_size):
-        super(DQN, self).__init__()
-        self.fc1 = nn.Linear(state_size, 128)
-        self.fc2 = nn.Linear(128, 128)
-        self.fc3 = nn.Linear(128, 64)
-        self.fc4 = nn.Linear(64, action_size)
+class DQNetwork(nn.Module):
+    def __init__(self, state_size, action_size, hidden_size=128):
+        super(DQNetwork, self).__init__()
+        self.fc1 = nn.Linear(state_size, hidden_size)
+        self.fc2 = nn.Linear(hidden_size, hidden_size)
+        self.fc3 = nn.Linear(hidden_size, action_size)
 
     def forward(self, x):
         x = torch.relu(self.fc1(x))
         x = torch.relu(self.fc2(x))
-        x = torch.relu(self.fc3(x))
-        return self.fc4(x)
+        x = self.fc3(x)
+        return x
 
 
 # ============================================================================
-# Replay Buffer
+# Experience Replay Buffer
 # ============================================================================
 class ReplayBuffer:
-    def __init__(self, capacity):
+    def __init__(self, capacity=10000):
         self.buffer = deque(maxlen=capacity)
 
     def push(self, state, action, reward, next_state, done):
@@ -39,7 +40,8 @@ class ReplayBuffer:
     def sample(self, batch_size):
         batch = random.sample(self.buffer, batch_size)
         states, actions, rewards, next_states, dones = zip(*batch)
-        return states, actions, rewards, next_states, dones
+        return (np.array(states), np.array(actions), np.array(rewards),
+                np.array(next_states), np.array(dones))
 
     def __len__(self):
         return len(self.buffer)
@@ -49,182 +51,194 @@ class ReplayBuffer:
 # DQN Agent
 # ============================================================================
 class DQNAgent:
-    def __init__(self, state_size, action_size):
+    def __init__(self, state_size, action_size, learning_rate=0.001):
         self.state_size = state_size
         self.action_size = action_size
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
+        # Q-Networks
+        self.q_network = DQNetwork(state_size, action_size).to(self.device)
+        self.target_network = DQNetwork(state_size, action_size).to(self.device)
+        self.target_network.load_state_dict(self.q_network.state_dict())
+
+        # Optimizer and loss
+        self.optimizer = optim.Adam(self.q_network.parameters(), lr=learning_rate)
+        self.criterion = nn.MSELoss()
+
+        # Replay buffer
+        self.memory = ReplayBuffer(capacity=10000)
+
         # Hyperparameters
-        self.gamma = 0.99
-        self.epsilon = 1.0
+        self.gamma = 0.99  # Discount factor
+        self.epsilon = 1.0  # Exploration rate
         self.epsilon_min = 0.01
         self.epsilon_decay = 0.995
-        self.learning_rate = 0.0005
         self.batch_size = 64
-        self.target_update_freq = 10
+        self.update_target_every = 10  # Update target network every N episodes
 
-        # Networks
-        self.policy_net = DQN(state_size, action_size).to(self.device)
-        self.target_net = DQN(state_size, action_size).to(self.device)
-        self.target_net.load_state_dict(self.policy_net.state_dict())
-        self.target_net.eval()
+    def get_state_vector(self, position, agent_power, trash_state):
+        """Convert state to a feature vector"""
+        row, col = position
+        # Normalize position to [0, 1]
+        norm_row = row / 4.0
+        norm_col = col / 4.0
+        # Normalize power to [0, 1] (assuming max power ~30)
+        norm_power = agent_power / 30.0
+        # Trash state as binary features
+        trash_features = [1.0 if t else 0.0 for t in trash_state]
 
-        self.optimizer = optim.Adam(self.policy_net.parameters(), lr=self.learning_rate)
-        self.memory = ReplayBuffer(10000)
-        self.steps = 0
-
-    def get_state_vector(self, position, power, trash_state):
-        """Convert state to vector format"""
-        state = [
-            position[0] / 4.0,  # Normalize row
-            position[1] / 4.0,  # Normalize col
-            power / 30.0,  # Normalize power
-        ]
-        # Add trash state (True/False for each trash)
-        state.extend([1.0 if t else 0.0 for t in trash_state])
-        return np.array(state, dtype=np.float32)
+        state_vector = [norm_row, norm_col, norm_power] + trash_features
+        return np.array(state_vector, dtype=np.float32)
 
     def select_action(self, state, training=True):
-        """Epsilon-greedy action selection"""
+        """Select action using epsilon-greedy policy"""
         if training and random.random() < self.epsilon:
             return random.choice(ACTIONS)
 
         with torch.no_grad():
             state_tensor = torch.FloatTensor(state).unsqueeze(0).to(self.device)
-            q_values = self.policy_net(state_tensor)
+            q_values = self.q_network(state_tensor)
             return q_values.argmax().item()
 
     def train_step(self):
-        """Train the network on a batch"""
+        """Perform one training step"""
         if len(self.memory) < self.batch_size:
             return None
 
+        # Sample batch from replay buffer
         states, actions, rewards, next_states, dones = self.memory.sample(self.batch_size)
 
-        states = torch.FloatTensor(np.array(states)).to(self.device)
+        # Convert to tensors
+        states = torch.FloatTensor(states).to(self.device)
         actions = torch.LongTensor(actions).to(self.device)
         rewards = torch.FloatTensor(rewards).to(self.device)
-        next_states = torch.FloatTensor(np.array(next_states)).to(self.device)
+        next_states = torch.FloatTensor(next_states).to(self.device)
         dones = torch.FloatTensor(dones).to(self.device)
 
         # Current Q values
-        current_q_values = self.policy_net(states).gather(1, actions.unsqueeze(1))
+        current_q_values = self.q_network(states).gather(1, actions.unsqueeze(1)).squeeze(1)
 
-        # Target Q values
+        # Next Q values from target network
         with torch.no_grad():
-            next_q_values = self.target_net(next_states).max(1)[0]
+            next_q_values = self.target_network(next_states).max(1)[0]
             target_q_values = rewards + (1 - dones) * self.gamma * next_q_values
 
         # Compute loss
-        loss = nn.MSELoss()(current_q_values.squeeze(), target_q_values)
+        loss = self.criterion(current_q_values, target_q_values)
 
         # Optimize
         self.optimizer.zero_grad()
         loss.backward()
-        torch.nn.utils.clip_grad_norm_(self.policy_net.parameters(), 1.0)
         self.optimizer.step()
 
         return loss.item()
 
     def update_target_network(self):
-        """Update target network"""
-        self.target_net.load_state_dict(self.policy_net.state_dict())
+        """Update target network with current Q-network weights"""
+        self.target_network.load_state_dict(self.q_network.state_dict())
 
-    def update_epsilon(self):
-        """Decay epsilon"""
+    def decay_epsilon(self):
+        """Decay exploration rate"""
         self.epsilon = max(self.epsilon_min, self.epsilon * self.epsilon_decay)
 
 
 # ============================================================================
 # Training Function
 # ============================================================================
-def train_dqn(episodes=2000, render_freq=100):
-    env = WallE_RL()
-
-    # State size: position (2) + power (1) + trash states (3)
-    state_size = 6
-    action_size = len(ACTIONS)
-
-    agent = DQNAgent(state_size, action_size)
-
+def train_dqn(env, agent, num_episodes=1000, render_every=100):
+    """Train the DQN agent"""
     episode_rewards = []
     losses = []
+    avg_rewards = []
 
-    print("Starting DQN training...")
+    print(f"Starting training for {num_episodes} episodes...")
     print(f"Device: {agent.device}")
 
-    for episode in range(episodes):
-        position, power = env.reset()
-        trash_state = [True, True, True]  # All trash initially present
-        state = agent.get_state_vector(position, power, trash_state)
+    for episode in range(num_episodes):
+        state_pos, agent_power = env.reset()
+        _, _, trash_state, _, _ = env.step(0)  # Get initial trash state
+        env.reset()  # Reset after getting trash state
 
+        state = agent.get_state_vector(state_pos, agent_power, trash_state)
         total_reward = 0
         episode_loss = []
 
-        for step in range(200):
-            # Select and execute action
+        done = False
+        steps = 0
+
+        while not done and steps < 150:
+            # Select and perform action
             action = agent.select_action(state, training=True)
-            next_position, reward, next_trash_state, done, next_power = env.step(action)
+            next_state_pos, reward, next_trash_state, done, next_agent_power = env.step(action)
 
-            next_state = agent.get_state_vector(next_position, next_power, next_trash_state)
+            # Get next state vector
+            next_state = agent.get_state_vector(next_state_pos, next_agent_power, next_trash_state)
 
-            # Store transition
-            agent.memory.push(state, action, reward, next_state, done)
+            # Store transition in replay buffer
+            agent.memory.push(state, action, reward, next_state, float(done))
 
-            # Train
+            # Train the network
             loss = agent.train_step()
             if loss is not None:
                 episode_loss.append(loss)
 
-            total_reward += reward
             state = next_state
-            agent.steps += 1
+            total_reward += reward
+            steps += 1
 
-            if done:
-                break
-
-        episode_rewards.append(total_reward)
-
-        # Update target network
-        if episode % agent.target_update_freq == 0:
+        # Update target network periodically
+        if episode % agent.update_target_every == 0:
             agent.update_target_network()
 
-        # Update epsilon
-        agent.update_epsilon()
+        # Decay epsilon
+        agent.decay_epsilon()
 
-        # Logging
-        if episode % 50 == 0:
-            avg_reward = np.mean(episode_rewards[-50:]) if len(episode_rewards) >= 50 else np.mean(episode_rewards)
-            avg_loss = np.mean(episode_loss) if episode_loss else 0
-            losses.append(avg_loss)
-            print(
-                f"Episode {episode}/{episodes} | Avg Reward: {avg_reward:.1f} | Epsilon: {agent.epsilon:.3f} | Loss: {avg_loss:.4f}")
+        # Record statistics
+        episode_rewards.append(total_reward)
+        if episode_loss:
+            losses.append(np.mean(episode_loss))
 
-    return agent, episode_rewards, losses
+        # Calculate average reward over last 100 episodes
+        if len(episode_rewards) >= 100:
+            avg_reward = np.mean(episode_rewards[-100:])
+            avg_rewards.append(avg_reward)
+        else:
+            avg_rewards.append(np.mean(episode_rewards))
+
+        # Print progress
+        if (episode + 1) % 50 == 0:
+            avg_reward = np.mean(episode_rewards[-100:]) if len(episode_rewards) >= 100 else np.mean(episode_rewards)
+            print(f"Episode {episode + 1}/{num_episodes} | "
+                  f"Reward: {total_reward:.0f} | "
+                  f"Avg Reward (100): {avg_reward:.0f} | "
+                  f"Epsilon: {agent.epsilon:.3f}")
+
+    return episode_rewards, losses, avg_rewards
 
 
 # ============================================================================
 # Testing Function
 # ============================================================================
-def test_agent(agent, num_episodes=5, render=True, fps=2):
-    env = WallE_RL()
+def test_dqn(env, agent, num_episodes=5, render=True, fps=10):
+    """Test the trained DQN agent"""
+    episode_rewards = []
 
     if render:
         screen, clock = PygameInit.initialization()
 
-    episode_rewards = []
-
-    print(f"\nTesting trained agent for {num_episodes} episodes...")
+    print(f"\nStarting test run for {num_episodes} episodes...")
 
     for episode in range(num_episodes):
-        position, power = env.reset()
-        trash_state = [True, True, True]
-        state = agent.get_state_vector(position, power, trash_state)
+        state_pos, agent_power = env.reset()
+        _, _, trash_state, _, _ = env.step(0)
+        env.reset()
 
+        state = agent.get_state_vector(state_pos, agent_power, trash_state)
         total_reward = 0
-        running = True
+        done = False
+        steps = 0
 
-        while running:
+        while not done and steps < 150:
             if render:
                 for event in pygame.event.get():
                     if event.type == pygame.QUIT:
@@ -232,26 +246,21 @@ def test_agent(agent, num_episodes=5, render=True, fps=2):
                         return episode_rewards
 
                 env.render(screen)
+                pygame.display.flip()
+                clock.tick(fps)
 
             # Select action (no exploration)
             action = agent.select_action(state, training=False)
+            next_state_pos, reward, next_trash_state, done, next_agent_power = env.step(action)
 
-            # Execute action
-            next_position, reward, next_trash_state, done, next_power = env.step(action)
-            next_state = agent.get_state_vector(next_position, next_power, next_trash_state)
+            next_state = agent.get_state_vector(next_state_pos, next_agent_power, next_trash_state)
 
-            total_reward += reward
             state = next_state
+            total_reward += reward
+            steps += 1
 
-            if done:
-                print(f"Test Episode {episode + 1} finished with reward: {total_reward:.0f}")
-                episode_rewards.append(total_reward)
-                running = False
-                break
-
-            if render:
-                pygame.display.flip()
-                clock.tick(fps)
+        print(f"Test Episode {episode + 1} finished with reward: {total_reward:.0f}")
+        episode_rewards.append(total_reward)
 
     if render:
         pygame.quit()
@@ -260,32 +269,85 @@ def test_agent(agent, num_episodes=5, render=True, fps=2):
 
 
 # ============================================================================
-# Main Execution
+# Plotting Function
+# ============================================================================
+def plot_results(episode_rewards, losses, avg_rewards):
+    """Plot training results"""
+    fig, axes = plt.subplots(2, 1, figsize=(12, 10))
+
+    # Plot rewards
+    axes[0].plot(episode_rewards, alpha=0.3, label='Episode Reward')
+    axes[0].plot(avg_rewards, label='Average Reward (100 episodes)', linewidth=2)
+    axes[0].set_xlabel('Episode')
+    axes[0].set_ylabel('Reward')
+    axes[0].set_title('Training Rewards')
+    axes[0].legend()
+    axes[0].grid(True)
+
+    # Plot loss
+    axes[1].plot(losses)
+    axes[1].set_xlabel('Episode')
+    axes[1].set_ylabel('Loss')
+    axes[1].set_title('Training Loss')
+    axes[1].grid(True)
+
+    plt.tight_layout()
+    plt.savefig('dqn_training_results.png', dpi=150)
+    print("\nTraining plots saved as 'dqn_training_results.png'")
+    plt.show()
+
+
+# ============================================================================
+# Main Program
 # ============================================================================
 if __name__ == "__main__":
-    # Train the agent
-    agent, train_rewards, losses = train_dqn(episodes=2000, render_freq=100)
+    # Initialize environment
+    env = WallE_RL()
 
-    # Save model
-    torch.save(agent.policy_net.state_dict(), 'dqn_walle_model.pth')
+    # State size: (row, col, power, trash1, trash2, trash3) = 6 features
+    state_size = 6
+    action_size = len(ACTIONS)
+
+    # Create DQN agent
+    agent = DQNAgent(state_size=state_size, action_size=action_size, learning_rate=0.001)
+
+    # Training parameters
+    NUM_TRAINING_EPISODES = 1000
+    NUM_TEST_EPISODES = 5
+
+    # Train the agent
+    episode_rewards, losses, avg_rewards = train_dqn(
+        env, agent,
+        num_episodes=NUM_TRAINING_EPISODES
+    )
+
+    # Save the model
+    torch.save(agent.q_network.state_dict(), 'dqn_walle_model.pth')
     print("\nModel saved as 'dqn_walle_model.pth'")
 
-    # Test the agent
-    test_rewards = test_agent(agent, num_episodes=5, render=True, fps=10)
+    # Plot training results
+    plot_results(episode_rewards, losses, avg_rewards)
 
-    # Final results
-    print("-" * 50)
-    print(f"MEAN REWARD (DQN Agent): {np.mean(test_rewards):.1f}")
-    print(f"Test Rewards: {[f'{r:.0f}' for r in test_rewards]}")
-    print("-" * 50)
+    # Test the trained agent
+    print("\n" + "=" * 50)
+    print("Testing trained agent...")
+    print("=" * 50)
+    test_rewards = test_dqn(env, agent, num_episodes=NUM_TEST_EPISODES, render=True, fps=10)
 
-    # Grading
-    mean_score = np.mean(test_rewards)
-    if mean_score > 1300:
-        print("Grade: 100% - Excellent!")
-    elif mean_score > 1000:
-        print("Grade: 70% - Good!")
-    elif mean_score > 500:
-        print("Grade: 50% - Acceptable")
+    # Calculate and display results
+    mean_test_reward = np.mean(test_rewards)
+    print("\n" + "=" * 50)
+    print(f"MEAN TEST REWARD: {mean_test_reward:.0f}")
+
+    # Score based on project criteria
+    if mean_test_reward > 1300:
+        score = 100
+    elif mean_test_reward > 1000:
+        score = 70
+    elif mean_test_reward > 500:
+        score = 50
     else:
-        print("Grade: < 50% - Needs improvement")
+        score = 0
+
+    print(f"PROJECT SCORE: {score}%")
+    print("=" * 50)

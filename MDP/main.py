@@ -30,7 +30,7 @@ class MySolver(WallE):
                 for col in range(grid_size):
                     state = (row, col)
 
-                    if self.grid[row][col][0] == 'B':
+                    if self.grid[row][col][0] == 'B' or self.grid[row][col][0] == 'F':
                         continue
 
                     q_values = []
